@@ -7,6 +7,7 @@ pipeline {
     }
 
     stages {
+
         stage('Checkout') {
             steps {
                 checkout scm
@@ -32,14 +33,42 @@ pipeline {
             steps {
                 sh '''
                     set -e
-
-                    for svc in auth-service product-service inventory-service order-service
-                    do
-                        echo "Building $svc"
-                        mvn -f "$svc/pom.xml" clean verify
-                    done
+                    echo "Building Standalone Java Application"
+                    mvn clean verify
                 '''
             }
+        }
+
+        stage('Package Application') {
+            steps {
+                sh '''
+                    echo "Checking generated JAR"
+                    ls -lh target/*.jar
+                '''
+            }
+        }
+
+        stage('Run Application Test') {
+            steps {
+                sh '''
+                    echo "Testing standalone Java JAR"
+                    printf '3\\n' | java -jar target/standalone-java-app-1.0.0.jar
+                '''
+            }
+        }
+    }
+
+    post {
+        success {
+            echo 'Standalone Java CI Pipeline Successful!'
+        }
+
+        failure {
+            echo 'Standalone Java CI Pipeline Failed!'
+        }
+
+        always {
+            echo 'Pipeline execution completed.'
         }
     }
 }

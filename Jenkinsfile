@@ -1,4 +1,5 @@
 
+
 pipeline {
     agent any
 
@@ -63,6 +64,7 @@ pipeline {
         stage('Package Application') {
             steps {
                 sh '''
+                    set -e
                     echo "Checking generated JAR"
                     ls -lh target/*.jar
                 '''
@@ -87,6 +89,31 @@ pipeline {
             }
         }
 
+        stage('Trivy Security Scan') {
+            steps {
+                sh '''
+                    set -e
+
+                    echo "Starting Trivy Security Scan"
+
+                    trivy image \
+                        --severity HIGH,CRITICAL \
+                        --format table \
+                        --output trivy-report.txt \
+                        ${DOCKER_IMAGE}:${BUILD_NUMBER}
+
+                    echo "Trivy Scan Report"
+
+                    cat trivy-report.txt
+
+                    echo "Trivy Security Scan Completed"
+                '''
+
+                archiveArtifacts artifacts: 'trivy-report.txt',
+                                 fingerprint: true
+            }
+        }
+
         stage('Run Application Test') {
             steps {
                 sh '''
@@ -94,7 +121,7 @@ pipeline {
 
                     echo "Testing standalone Java JAR"
 
-                    printf '3\\n' | java -jar target/standalone-java-app-1.0.0.jar
+                    printf '3\n' | java -jar target/standalone-java-app-1.0.0.jar
                 '''
             }
         }

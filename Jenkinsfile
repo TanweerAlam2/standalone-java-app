@@ -7,6 +7,10 @@ pipeline {
         maven 'Maven3'
     }
 
+    environment {
+        DOCKER_IMAGE = 'tanweerkhan/standalone-java-app'
+    }
+
     stages {
 
         stage('Checkout') {
@@ -65,10 +69,31 @@ pipeline {
             }
         }
 
+        stage('Docker Build') {
+            steps {
+                sh '''
+                    set -e
+
+                    echo "Building Docker Image"
+
+                    docker build \
+                        -t ${DOCKER_IMAGE}:${BUILD_NUMBER} \
+                        -t ${DOCKER_IMAGE}:latest .
+
+                    echo "Checking Docker Images"
+
+                    docker images
+                '''
+            }
+        }
+
         stage('Run Application Test') {
             steps {
                 sh '''
+                    set -e
+
                     echo "Testing standalone Java JAR"
+
                     printf '3\\n' | java -jar target/standalone-java-app-1.0.0.jar
                 '''
             }
@@ -77,11 +102,11 @@ pipeline {
 
     post {
         success {
-            echo 'Standalone Java CI Pipeline Successful!'
+            echo 'Standalone Java CI/CD Pipeline Successful!'
         }
 
         failure {
-            echo 'Standalone Java CI Pipeline Failed!'
+            echo 'Standalone Java CI/CD Pipeline Failed!'
         }
 
         always {

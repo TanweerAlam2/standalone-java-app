@@ -1,5 +1,4 @@
 
-
 pipeline {
     agent any
 
@@ -83,7 +82,6 @@ pipeline {
                         -t ${DOCKER_IMAGE}:latest .
 
                     echo "Checking Docker Images"
-
                     docker images
                 '''
             }
@@ -97,6 +95,11 @@ pipeline {
                     echo "Starting Trivy Security Scan"
 
                     trivy image \
+                        --timeout 30m \
+                        --db-repository mirror.gcr.io/aquasec/trivy-db:2 \
+                        --db-repository ghcr.io/aquasecurity/trivy-db:2 \
+                        --java-db-repository mirror.gcr.io/aquasec/trivy-java-db:1 \
+                        --java-db-repository ghcr.io/aquasecurity/trivy-java-db:1 \
                         --severity HIGH,CRITICAL \
                         --format table \
                         --output trivy-report.txt \
@@ -121,7 +124,7 @@ pipeline {
 
                     echo "Testing standalone Java JAR"
 
-                    printf '3\n' | java -jar target/standalone-java-app-1.0.0.jar
+                    printf '3\\n' | java -jar target/standalone-java-app-1.0.0.jar
                 '''
             }
         }

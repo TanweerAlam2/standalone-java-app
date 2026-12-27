@@ -95,7 +95,7 @@ pipeline {
                     echo "Starting Trivy Security Scan"
 
                     trivy image \
-                        --timeout 30m \
+                        --timeout 40m \
                         --db-repository mirror.gcr.io/aquasec/trivy-db:2 \
                         --db-repository ghcr.io/aquasecurity/trivy-db:2 \
                         --java-db-repository mirror.gcr.io/aquasec/trivy-java-db:1 \

@@ -1,5 +1,5 @@
-pipeline {
 
+pipeline {
     agent any
 
     tools {
@@ -8,40 +8,26 @@ pipeline {
     }
 
     environment {
-
-        APP_NAME = 'employee-management'
-
         DOCKER_IMAGE = 'tanweerkhan/standalone-java-app'
-
         SONAR_PROJECT = 'standalone-java-app'
-
-        KUBECONFIG = '/var/lib/jenkins/.kube/config'
-
+        K8S_DEPLOYMENT = 'employee-management'
+        K8S_CONTAINER = 'employee-management'
+        K8S_SERVICE = 'employee-management-service'
+        K8S_NAMESPACE = 'default'
     }
 
     stages {
 
-        // 1. GitHub Checkout
         stage('01 - Git Checkout') {
-
             steps {
-
                 echo 'Checking out source code from GitHub'
-
                 checkout scm
-
-                sh '''
-                    git log -1 --oneline
-                '''
-
+                sh 'git log -1 --oneline'
             }
         }
 
-        // 2. Java and Maven Verification
-        stage('02 - Java Verification') {
-
+        stage('02 - Java and Maven Verification') {
             steps {
-
                 sh '''
                     echo "Java Version"
                     java -version
@@ -49,285 +35,211 @@ pipeline {
                     echo "Maven Version"
                     mvn -version
                 '''
-
             }
         }
 
-        // 3. Maven Build
         stage('03 - Maven Build and Test') {
-
             steps {
-
-                sh '''
-                    mvn -B clean verify
-                '''
-
+                sh 'mvn -B clean verify'
             }
-
             post {
-
                 always {
-
                     junit(
                         testResults: '**/target/surefire-reports/*.xml',
                         allowEmptyResults: true
                     )
-
                 }
-
             }
         }
 
-        // 4. SonarQube Code Analysis
         stage('04 - SonarQube Analysis') {
-
             steps {
-
                 withSonarQubeEnv('SonarQube') {
-
                     sh '''
-                        mvn -B sonar:sonar \
-                        -Dsonar.projectKey=${SONAR_PROJECT} \
-                        -Dsonar.projectName=${SONAR_PROJECT}
+                        mvn -B \
+                          org.sonarsource.scanner.maven:sonar-maven-plugin:5.2.0.4988:sonar \
+                          -Dsonar.projectKey=${SONAR_PROJECT} \
+                          -Dsonar.projectName=${SONAR_PROJECT}
                     '''
-
                 }
-
             }
         }
 
-        // 5. SonarQube Quality Gate
         stage('05 - Quality Gate') {
-
             steps {
-
                 timeout(time: 5, unit: 'MINUTES') {
-
                     script {
-
-                        def qg = waitForQualityGate(
+                        def qualityGate = waitForQualityGate(
                             abortPipeline: true
                         )
 
-                        echo "Quality Gate Status: ${qg.status}"
-
+                        echo "Quality Gate: ${qualityGate.status}"
                     }
-
                 }
-
             }
         }
 
-        // 6. Verify JAR
-        stage('06 - Verify JAR') {
-
+        stage('06 - Verify Application JAR') {
             steps {
-
                 sh '''
-                    echo "Checking Spring Boot JAR"
-
+                    echo "Checking generated JAR"
                     ls -lh target/*.jar
 
-                    test -n "$(find target -maxdepth 1 -name '*.jar' -type f)"
+                    test -n "$(find target -maxdepth 1 \
+                        -name '*.jar' -type f)"
                 '''
-
             }
         }
 
-        // 7. Docker Build
         stage('07 - Docker Build') {
-
             steps {
-
                 sh '''
                     docker build \
-                    -t ${DOCKER_IMAGE}:${BUILD_NUMBER} \
-                    -t ${DOCKER_IMAGE}:latest .
+                      -t ${DOCKER_IMAGE}:${BUILD_NUMBER} \
+                      -t ${DOCKER_IMAGE}:latest .
                 '''
-
             }
         }
 
-        // 8. Docker Image Verification
         stage('08 - Docker Image Verification') {
-
             steps {
-
                 sh '''
-                    docker image inspect \
-                    ${DOCKER_IMAGE}:${BUILD_NUMBER}
-
+                    docker image inspect ${DOCKER_IMAGE}:${BUILD_NUMBER}
                     docker images ${DOCKER_IMAGE}
                 '''
-
             }
         }
 
-        // 9. Trivy Security Scan
         stage('09 - Trivy Security Scan') {
-
             steps {
-
                 sh '''
-                    echo "Scanning image for HIGH and CRITICAL vulnerabilities"
+                    echo "Scanning Docker image"
 
                     trivy image \
-                    --severity HIGH,CRITICAL \
-                    --format table \
-                    --output trivy-report.txt \
-                    ${DOCKER_IMAGE}:${BUILD_NUMBER}
+                      --severity HIGH,CRITICAL \
+                      --format table \
+                      --output trivy-report.txt \
+                      ${DOCKER_IMAGE}:${BUILD_NUMBER}
 
                     cat trivy-report.txt
 
-                    echo "Blocking deployment if CRITICAL vulnerabilities exist"
+                    echo "Blocking deployment for CRITICAL vulnerabilities"
 
                     trivy image \
-                    --exit-code 1 \
-                    --severity CRITICAL \
-                    ${DOCKER_IMAGE}:${BUILD_NUMBER}
+                      --exit-code 1 \
+                      --severity CRITICAL \
+                      ${DOCKER_IMAGE}:${BUILD_NUMBER}
                 '''
-
             }
-
             post {
-
                 always {
-
                     archiveArtifacts(
                         artifacts: 'trivy-report.txt',
                         allowEmptyArchive: true
                     )
-
                 }
-
             }
         }
 
-        // 10. Docker Hub Push
         stage('10 - Docker Hub Push') {
-
             steps {
-
                 withCredentials([
-
                     usernamePassword(
                         credentialsId: 'dockerhub-credentials',
                         usernameVariable: 'DOCKER_USERNAME',
                         passwordVariable: 'DOCKER_PASSWORD'
                     )
-
                 ]) {
-
                     sh '''
                         set +x
 
                         echo "$DOCKER_PASSWORD" | docker login \
-                        --username "$DOCKER_USERNAME" \
-                        --password-stdin
+                          --username "$DOCKER_USERNAME" \
+                          --password-stdin
 
                         docker push ${DOCKER_IMAGE}:${BUILD_NUMBER}
-
                         docker push ${DOCKER_IMAGE}:latest
 
                         docker logout
                     '''
-
                 }
-
             }
         }
 
-        // 11. Kubernetes Deployment
         stage('11 - Kubernetes Deployment') {
-
             steps {
+                withCredentials([
+                    file(
+                        credentialsId: 'kubeconfig',
+                        variable: 'KUBECONFIG'
+                    )
+                ]) {
+                    sh '''
+                        echo "Checking Kubernetes connection"
 
-                sh '''
-                    echo "Checking Kubernetes configuration"
+                        kubectl get nodes
 
-                    test -f "$KUBECONFIG"
+                        echo "Applying Kubernetes manifests"
 
-                    kubectl get nodes
+                        kubectl apply -f k8s/deployment.yaml
+                        kubectl apply -f k8s/service.yaml
 
-                    echo "Applying Deployment manifest"
+                        echo "Updating application image"
 
-                    kubectl apply -f k8s/deployment.yaml
+                        kubectl set image \
+                          deployment/${K8S_DEPLOYMENT} \
+                          ${K8S_CONTAINER}=${DOCKER_IMAGE}:${BUILD_NUMBER} \
+                          -n ${K8S_NAMESPACE}
 
-                    echo "Applying Service manifest"
+                        echo "Waiting for rollout"
 
-                    kubectl apply -f k8s/service.yaml
+                        kubectl rollout status \
+                          deployment/${K8S_DEPLOYMENT} \
+                          -n ${K8S_NAMESPACE} \
+                          --timeout=180s
 
-                    echo "Updating Kubernetes image"
+                        echo "Checking Kubernetes resources"
 
-                    kubectl set image \
-                    deployment/employee-management \
-                    employee-management=${DOCKER_IMAGE}:${BUILD_NUMBER}
-
-                    echo "Waiting for rollout"
-
-                    kubectl rollout status \
-                    deployment/employee-management \
-                    --timeout=180s
-
-                    echo "Checking deployment"
-
-                    kubectl get deployments
-
-                    echo "Checking pods"
-
-                    kubectl get pods -o wide
-
-                    echo "Checking services"
-
-                    kubectl get svc
-
-                    echo "Checking service endpoints"
-
-                    kubectl get endpoints employee-management-service
-                '''
-
+                        kubectl get deployments -n ${K8S_NAMESPACE}
+                        kubectl get pods -o wide -n ${K8S_NAMESPACE}
+                        kubectl get svc -n ${K8S_NAMESPACE}
+                        kubectl get endpoints ${K8S_SERVICE} \
+                          -n ${K8S_NAMESPACE}
+                    '''
+                }
             }
         }
-
     }
 
     post {
-
         success {
-
-            echo '''
+            echo """
             =====================================
                  PIPELINE SUCCESS
             =====================================
-              Application: Employee Management
-              Build:       ${BUILD_NUMBER}
-              Replicas:    2
-              App Port:    8080
+              Application: standalone-java-app
+              Image:       ${DOCKER_IMAGE}:${BUILD_NUMBER}
+              Namespace:   ${K8S_NAMESPACE}
+              Deployment:  ${K8S_DEPLOYMENT}
               NodePort:    30080
             =====================================
-            '''
-
+            """
         }
 
         failure {
-
-            echo '''
+            echo """
             =====================================
                  PIPELINE FAILED
             =====================================
               Check Jenkins Console Output.
               Identify the failed stage.
             =====================================
-            '''
-
+            """
         }
 
         always {
-
             echo 'CI/CD Pipeline Execution Completed'
-
         }
-
     }
-
 }
+

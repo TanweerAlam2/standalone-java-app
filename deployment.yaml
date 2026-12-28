@@ -1,0 +1,27 @@
+apiVersion: apps/v1
+kind: Deployment
+
+metadata:
+  name: standalone-java-app
+
+spec:
+  replicas: 1
+
+  selector:
+    matchLabels:
+      app: standalone-java-app
+
+  template:
+    metadata:
+      labels:
+        app: standalone-java-app
+
+    spec:
+      containers:
+        - name: standalone-java-app
+          image: tanweerkhan/standalone-java-app:7
+
+          imagePullPolicy: Always
+
+          ports:
+            - containerPort: 8080

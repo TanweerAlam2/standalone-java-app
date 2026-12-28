@@ -1,28 +1,38 @@
+
 package com.tanweer.app;
 
-import java.util.LinkedHashMap;
-import java.util.Map;
+import org.springframework.stereotype.Service;
 
+import java.util.List;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
+
+@Service
 public class EmployeeService {
-    private final Map<String, Employee> employees = new LinkedHashMap<>();
 
-    public void addEmployee(Employee employee) {
-        if (employees.containsKey(employee.id())) {
-            throw new IllegalArgumentException("Employee ID already exists.");
+    private final ConcurrentMap<String, Employee> employees =
+            new ConcurrentHashMap<>();
+
+    public Employee addEmployee(Employee employee) {
+
+        Employee existing = employees.putIfAbsent(
+                employee.id(), employee
+        );
+
+        if (existing != null) {
+            throw new IllegalStateException(
+                    "Employee ID already exists."
+            );
         }
-        employees.put(employee.id(), employee);
+
+        return employee;
     }
 
-    public void listEmployees() {
-        if (employees.isEmpty()) {
-            System.out.println("No employees found.");
-            return;
-        }
-
-        System.out.println("\nID\tNAME\t\tDEPARTMENT");
-        System.out.println("----------------------------------------");
-        employees.values().forEach(employee ->
-                System.out.printf("%s\t%s\t\t%s%n",
-                        employee.id(), employee.name(), employee.department()));
+    public List<Employee> listEmployees() {
+        return employees.values()
+                .stream()
+                .sorted((a, b) -> a.id().compareToIgnoreCase(b.id()))
+                .toList();
     }
 }
+

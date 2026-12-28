@@ -1,4 +1,5 @@
 
+<?xml version="1.0" encoding="UTF-8"?>
 <project xmlns="http://maven.apache.org/POM/4.0.0"
          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
@@ -15,6 +16,7 @@
     <groupId>com.tanweer</groupId>
     <artifactId>standalone-java-app</artifactId>
     <version>1.0.0</version>
+
     <name>Employee Management Web Application</name>
     <description>Employee Management Web Application using Spring Boot</description>
 
@@ -52,3 +54,4 @@
     </build>
 
 </project>
+

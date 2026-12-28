@@ -81,7 +81,6 @@ pipeline {
                         -t ${DOCKER_IMAGE}:${BUILD_NUMBER} \
                         -t ${DOCKER_IMAGE}:latest .
 
-                    echo "Checking Docker Images"
                     docker images
                 '''
             }
@@ -102,8 +101,6 @@ pipeline {
 
                     echo "Trivy Scan Report"
                     cat trivy-report.txt
-
-                    echo "Trivy Security Scan Completed"
                 '''
 
                 archiveArtifacts artifacts: 'trivy-report.txt',
@@ -147,7 +144,6 @@ pipeline {
                         echo "Pushing Docker Image"
 
                         docker push ${DOCKER_IMAGE}:${BUILD_NUMBER}
-
                         docker push ${DOCKER_IMAGE}:latest
 
                         echo "Docker Hub Push Completed"
@@ -158,47 +154,48 @@ pipeline {
 
         stage('Deploy to Kubernetes') {
             steps {
-                sh '''
-                    set -e
+                withCredentials([
+                    file(
+                        credentialsId: 'minikube-kubeconfig',
+                        variable: 'KUBECONFIG'
+                    )
+                ]) {
+                    sh '''
+                        set -e
 
-                    echo "Checking Kubernetes connection"
-                    kubectl get nodes
+                        echo "Checking Kubernetes Cluster"
+                        kubectl get nodes
 
-                    echo "Deleting previous Job"
-                    kubectl delete job employee-app-job \
-                        --ignore-not-found=true \
-                        --wait=true
+                        echo "Applying Kubernetes Deployment"
 
-                    echo "Preparing Kubernetes manifest"
+                        sed "s|IMAGE_PLACEHOLDER|${DOCKER_IMAGE}:${BUILD_NUMBER}|g" \
+                            k8s/deployment.yaml | kubectl apply -f -
 
-                    sed "s|IMAGE_PLACEHOLDER|${DOCKER_IMAGE}:${BUILD_NUMBER}|g" \
-                        k8s/employee-job.yaml | kubectl apply -f -
+                        echo "Applying Kubernetes Service"
 
-                    echo "Waiting for Job completion"
+                        kubectl apply -f k8s/service.yaml
 
-                    if ! kubectl wait \
-                        --for=condition=complete \
-                        job/employee-app-job \
-                        --timeout=120s; then
+                        echo "Waiting for Deployment Rollout"
 
-                        echo "Job failed or timed out"
-                        kubectl describe job employee-app-job
-                        kubectl get pods -l job-name=employee-app-job
-                        kubectl logs job/employee-app-job || true
-                        exit 1
-                    fi
+                        kubectl rollout status \
+                            deployment/employee-app \
+                            --timeout=180s
 
-                    echo "Kubernetes Job Status"
-                    kubectl get jobs
+                        echo "Checking Kubernetes Deployment"
+                        kubectl get deployments
 
-                    echo "Kubernetes Pod Status"
-                    kubectl get pods -l job-name=employee-app-job
+                        echo "Checking Application Pods"
+                        kubectl get pods -l app=employee-app
 
-                    echo "Application Logs"
-                    kubectl logs job/employee-app-job
+                        echo "Checking Kubernetes Service"
+                        kubectl get services employee-app-service
 
-                    echo "Kubernetes deployment successful"
-                '''
+                        echo "Checking Service Endpoints"
+                        kubectl get endpoints employee-app-service
+
+                        echo "Kubernetes Deployment Completed"
+                    '''
+                }
             }
         }
     }

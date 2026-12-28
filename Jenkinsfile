@@ -1,5 +1,5 @@
-
 pipeline {
+
     agent any
 
     tools {
@@ -8,210 +8,326 @@ pipeline {
     }
 
     environment {
+
+        APP_NAME = 'employee-management'
+
         DOCKER_IMAGE = 'tanweerkhan/standalone-java-app'
+
+        SONAR_PROJECT = 'standalone-java-app'
+
+        KUBECONFIG = '/var/lib/jenkins/.kube/config'
+
     }
 
     stages {
 
-        stage('Checkout') {
+        // 1. GitHub Checkout
+        stage('01 - Git Checkout') {
+
             steps {
+
+                echo 'Checking out source code from GitHub'
+
                 checkout scm
+
+                sh '''
+                    git log -1 --oneline
+                '''
+
             }
         }
 
-        stage('Java Verification') {
+        // 2. Java and Maven Verification
+        stage('02 - Java Verification') {
+
             steps {
+
                 sh '''
-                    echo "Checking Java version"
+                    echo "Java Version"
                     java -version
 
-                    echo "Checking Java compiler"
-                    javac -version
-
-                    echo "Checking Maven"
+                    echo "Maven Version"
                     mvn -version
                 '''
+
             }
         }
 
-        stage('Build and Test') {
+        // 3. Maven Build
+        stage('03 - Maven Build and Test') {
+
             steps {
+
                 sh '''
-                    set -e
-                    echo "Building Standalone Java Application"
-                    mvn clean verify
+                    mvn -B clean verify
                 '''
+
             }
-        }
 
-        stage('SonarQube Code Quality') {
-            steps {
-                withSonarQubeEnv('SonarQube') {
-                    sh '''
-                        echo "Starting SonarQube Code Analysis"
+            post {
 
-                        mvn org.sonarsource.scanner.maven:sonar-maven-plugin:5.5.0.6356:sonar \
-                            -Dsonar.projectKey=standalone-java-app \
-                            -Dsonar.projectName=standalone-java-app
+                always {
 
-                        echo "SonarQube Analysis Completed"
-                    '''
+                    junit(
+                        testResults: '**/target/surefire-reports/*.xml',
+                        allowEmptyResults: true
+                    )
+
                 }
+
             }
         }
 
-        stage('Package Application') {
+        // 4. SonarQube Code Analysis
+        stage('04 - SonarQube Analysis') {
+
             steps {
+
+                withSonarQubeEnv('SonarQube') {
+
+                    sh '''
+                        mvn -B sonar:sonar \
+                        -Dsonar.projectKey=${SONAR_PROJECT} \
+                        -Dsonar.projectName=${SONAR_PROJECT}
+                    '''
+
+                }
+
+            }
+        }
+
+        // 5. SonarQube Quality Gate
+        stage('05 - Quality Gate') {
+
+            steps {
+
+                timeout(time: 5, unit: 'MINUTES') {
+
+                    script {
+
+                        def qg = waitForQualityGate(
+                            abortPipeline: true
+                        )
+
+                        echo "Quality Gate Status: ${qg.status}"
+
+                    }
+
+                }
+
+            }
+        }
+
+        // 6. Verify JAR
+        stage('06 - Verify JAR') {
+
+            steps {
+
                 sh '''
-                    set -e
-                    echo "Checking generated JAR"
+                    echo "Checking Spring Boot JAR"
+
                     ls -lh target/*.jar
+
+                    test -n "$(find target -maxdepth 1 -name '*.jar' -type f)"
                 '''
+
             }
         }
 
-        stage('Docker Build') {
+        // 7. Docker Build
+        stage('07 - Docker Build') {
+
             steps {
+
                 sh '''
-                    set -e
-
-                    echo "Building Docker Image"
-
                     docker build \
-                        -t ${DOCKER_IMAGE}:${BUILD_NUMBER} \
-                        -t ${DOCKER_IMAGE}:latest .
-
-                    docker images
+                    -t ${DOCKER_IMAGE}:${BUILD_NUMBER} \
+                    -t ${DOCKER_IMAGE}:latest .
                 '''
+
             }
         }
 
-        stage('Trivy Security Scan') {
-            steps {
-                sh '''
-                    set -e
+        // 8. Docker Image Verification
+        stage('08 - Docker Image Verification') {
 
-                    echo "Starting Trivy Security Scan"
+            steps {
+
+                sh '''
+                    docker image inspect \
+                    ${DOCKER_IMAGE}:${BUILD_NUMBER}
+
+                    docker images ${DOCKER_IMAGE}
+                '''
+
+            }
+        }
+
+        // 9. Trivy Security Scan
+        stage('09 - Trivy Security Scan') {
+
+            steps {
+
+                sh '''
+                    echo "Scanning image for HIGH and CRITICAL vulnerabilities"
 
                     trivy image \
-                        --severity HIGH,CRITICAL \
-                        --format table \
-                        --output trivy-report.txt \
-                        ${DOCKER_IMAGE}:${BUILD_NUMBER}
+                    --severity HIGH,CRITICAL \
+                    --format table \
+                    --output trivy-report.txt \
+                    ${DOCKER_IMAGE}:${BUILD_NUMBER}
 
-                    echo "Trivy Scan Report"
                     cat trivy-report.txt
+
+                    echo "Blocking deployment if CRITICAL vulnerabilities exist"
+
+                    trivy image \
+                    --exit-code 1 \
+                    --severity CRITICAL \
+                    ${DOCKER_IMAGE}:${BUILD_NUMBER}
                 '''
 
-                archiveArtifacts artifacts: 'trivy-report.txt',
-                                 fingerprint: true
+            }
+
+            post {
+
+                always {
+
+                    archiveArtifacts(
+                        artifacts: 'trivy-report.txt',
+                        allowEmptyArchive: true
+                    )
+
+                }
+
             }
         }
 
-        stage('Run Application Test') {
+        // 10. Docker Hub Push
+        stage('10 - Docker Hub Push') {
+
             steps {
-                sh '''
-                    set -e
 
-                    echo "Testing standalone Java JAR"
-
-                    printf '3\\n' | java -jar target/standalone-java-app-1.0.0.jar
-                '''
-            }
-        }
-
-        stage('Docker Hub Push') {
-            steps {
                 withCredentials([
+
                     usernamePassword(
                         credentialsId: 'dockerhub-credentials',
-                        usernameVariable: 'DOCKER_USER',
-                        passwordVariable: 'DOCKER_PASS'
+                        usernameVariable: 'DOCKER_USERNAME',
+                        passwordVariable: 'DOCKER_PASSWORD'
                     )
+
                 ]) {
+
                     sh '''
-                        set -e
                         set +x
 
-                        trap 'docker logout >/dev/null 2>&1 || true' EXIT
-
-                        echo "Logging into Docker Hub"
-
-                        echo "$DOCKER_PASS" | docker login \
-                            -u "$DOCKER_USER" \
-                            --password-stdin
-
-                        echo "Pushing Docker Image"
+                        echo "$DOCKER_PASSWORD" | docker login \
+                        --username "$DOCKER_USERNAME" \
+                        --password-stdin
 
                         docker push ${DOCKER_IMAGE}:${BUILD_NUMBER}
+
                         docker push ${DOCKER_IMAGE}:latest
 
-                        echo "Docker Hub Push Completed"
+                        docker logout
                     '''
+
                 }
+
             }
         }
 
-        stage('Deploy to Kubernetes') {
+        // 11. Kubernetes Deployment
+        stage('11 - Kubernetes Deployment') {
+
             steps {
-                withCredentials([
-                    file(
-                        credentialsId: 'minikube-kubeconfig',
-                        variable: 'KUBECONFIG'
-                    )
-                ]) {
-                    sh '''
-                        set -e
 
-                        echo "Checking Kubernetes Cluster"
-                        kubectl get nodes
+                sh '''
+                    echo "Checking Kubernetes configuration"
 
-                        echo "Applying Kubernetes Deployment"
+                    test -f "$KUBECONFIG"
 
-                        sed "s|IMAGE_PLACEHOLDER|${DOCKER_IMAGE}:${BUILD_NUMBER}|g" \
-                            k8s/deployment.yaml | kubectl apply -f -
+                    kubectl get nodes
 
-                        echo "Applying Kubernetes Service"
+                    echo "Applying Deployment manifest"
 
-                        kubectl apply -f k8s/service.yaml
+                    kubectl apply -f k8s/deployment.yaml
 
-                        echo "Waiting for Deployment Rollout"
+                    echo "Applying Service manifest"
 
-                        kubectl rollout status \
-                            deployment/employee-app \
-                            --timeout=180s
+                    kubectl apply -f k8s/service.yaml
 
-                        echo "Checking Kubernetes Deployment"
-                        kubectl get deployments
+                    echo "Updating Kubernetes image"
 
-                        echo "Checking Application Pods"
-                        kubectl get pods -l app=employee-app
+                    kubectl set image \
+                    deployment/employee-management \
+                    employee-management=${DOCKER_IMAGE}:${BUILD_NUMBER}
 
-                        echo "Checking Kubernetes Service"
-                        kubectl get services employee-app-service
+                    echo "Waiting for rollout"
 
-                        echo "Checking Service Endpoints"
-                        kubectl get endpoints employee-app-service
+                    kubectl rollout status \
+                    deployment/employee-management \
+                    --timeout=180s
 
-                        echo "Kubernetes Deployment Completed"
-                    '''
-                }
+                    echo "Checking deployment"
+
+                    kubectl get deployments
+
+                    echo "Checking pods"
+
+                    kubectl get pods -o wide
+
+                    echo "Checking services"
+
+                    kubectl get svc
+
+                    echo "Checking service endpoints"
+
+                    kubectl get endpoints employee-management-service
+                '''
+
             }
         }
+
     }
 
     post {
+
         success {
-            echo 'Standalone Java CI/CD Pipeline Successful!'
+
+            echo '''
+            =====================================
+                 PIPELINE SUCCESS
+            =====================================
+              Application: Employee Management
+              Build:       ${BUILD_NUMBER}
+              Replicas:    2
+              App Port:    8080
+              NodePort:    30080
+            =====================================
+            '''
+
         }
 
         failure {
-            echo 'Standalone Java CI/CD Pipeline Failed!'
+
+            echo '''
+            =====================================
+                 PIPELINE FAILED
+            =====================================
+              Check Jenkins Console Output.
+              Identify the failed stage.
+            =====================================
+            '''
+
         }
 
         always {
-            echo 'Pipeline execution completed.'
-        }
-    }
-}
 
+            echo 'CI/CD Pipeline Execution Completed'
+
+        }
+
+    }
+
+}

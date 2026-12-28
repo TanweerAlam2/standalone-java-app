@@ -1,0 +1,26 @@
+
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: employee-app-job
+  namespace: default
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 3600
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: employee-app
+          image: tanweerkhan/standalone-java-app:9
+          imagePullPolicy: Always
+          command: ["/bin/sh", "-c"]
+          args:
+            - 'printf "3\n" | java -jar /app/app.jar'
+          resources:
+            requests:
+              memory: "128Mi"
+              cpu: "100m"
+            limits:
+              memory: "256Mi"
+              cpu: "500m"

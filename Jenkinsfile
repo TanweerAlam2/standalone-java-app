@@ -1,4 +1,3 @@
-
 pipeline {
     agent any
 
@@ -37,6 +36,22 @@ pipeline {
                     echo "Building Standalone Java Application"
                     mvn clean verify
                 '''
+            }
+        }
+
+        stage('SonarQube Code Quality') {
+            steps {
+                withSonarQubeEnv('SonarQube') {
+                    sh '''
+                        echo "Starting SonarQube Code Analysis"
+
+                        mvn org.sonarsource.scanner.maven:sonar-maven-plugin:5.5.0.6356:sonar \
+                            -Dsonar.projectKey=standalone-java-app \
+                            -Dsonar.projectName=standalone-java-app
+
+                        echo "SonarQube Analysis Completed"
+                    '''
+                }
             }
         }
 

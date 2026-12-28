@@ -155,6 +155,53 @@ pipeline {
                 }
             }
         }
+
+        stage('Deploy to Kubernetes') {
+            steps {
+                sh '''
+                    set -e
+
+                    echo "Checking Kubernetes connection"
+                    kubectl get nodes
+
+                    echo "Deleting previous Kubernetes Job"
+                    kubectl delete job employee-app-job \
+                        --ignore-not-found=true \
+                        --wait=true
+
+                    echo "Creating Kubernetes Job"
+
+                    kubectl create job employee-app-job \
+                        --image=${DOCKER_IMAGE}:${BUILD_NUMBER} \
+                        -- /bin/sh -c 'printf "3\\n" | java -jar /app/app.jar'
+
+                    echo "Waiting for Kubernetes Job completion"
+
+                    if ! kubectl wait \
+                        --for=condition=complete \
+                        job/employee-app-job \
+                        --timeout=120s; then
+
+                        echo "Job failed or timed out"
+                        kubectl describe job employee-app-job
+                        kubectl get pods -l job-name=employee-app-job
+                        kubectl logs job/employee-app-job || true
+                        exit 1
+                    fi
+
+                    echo "Kubernetes Job Status"
+                    kubectl get jobs
+
+                    echo "Kubernetes Pod Status"
+                    kubectl get pods -l job-name=employee-app-job
+
+                    echo "Application Logs"
+                    kubectl logs job/employee-app-job
+
+                    echo "Kubernetes Job Completed Successfully"
+                '''
+            }
+        }
     }
 
     post {
@@ -171,3 +218,4 @@ pipeline {
         }
     }
 }
+

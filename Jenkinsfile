@@ -164,18 +164,17 @@ pipeline {
                     echo "Checking Kubernetes connection"
                     kubectl get nodes
 
-                    echo "Deleting previous Kubernetes Job"
+                    echo "Deleting previous Job"
                     kubectl delete job employee-app-job \
                         --ignore-not-found=true \
                         --wait=true
 
-                    echo "Creating Kubernetes Job"
+                    echo "Preparing Kubernetes manifest"
 
-                    kubectl create job employee-app-job \
-                        --image=${DOCKER_IMAGE}:${BUILD_NUMBER} \
-                        -- /bin/sh -c 'printf "3\\n" | java -jar /app/app.jar'
+                    sed "s|IMAGE_PLACEHOLDER|${DOCKER_IMAGE}:${BUILD_NUMBER}|g" \
+                        k8s/employee-job.yaml | kubectl apply -f -
 
-                    echo "Waiting for Kubernetes Job completion"
+                    echo "Waiting for Job completion"
 
                     if ! kubectl wait \
                         --for=condition=complete \
@@ -198,7 +197,7 @@ pipeline {
                     echo "Application Logs"
                     kubectl logs job/employee-app-job
 
-                    echo "Kubernetes Job Completed Successfully"
+                    echo "Kubernetes deployment successful"
                 '''
             }
         }

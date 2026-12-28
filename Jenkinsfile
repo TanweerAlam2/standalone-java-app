@@ -1,3 +1,4 @@
+
 pipeline {
     agent any
 
@@ -81,7 +82,6 @@ pipeline {
                         -t ${DOCKER_IMAGE}:latest .
 
                     echo "Checking Docker Images"
-
                     docker images
                 '''
             }
@@ -101,7 +101,6 @@ pipeline {
                         ${DOCKER_IMAGE}:${BUILD_NUMBER}
 
                     echo "Trivy Scan Report"
-
                     cat trivy-report.txt
 
                     echo "Trivy Security Scan Completed"
@@ -119,8 +118,41 @@ pipeline {
 
                     echo "Testing standalone Java JAR"
 
-                    printf '3\n' | java -jar target/standalone-java-app-1.0.0.jar
+                    printf '3\\n' | java -jar target/standalone-java-app-1.0.0.jar
                 '''
+            }
+        }
+
+        stage('Docker Hub Push') {
+            steps {
+                withCredentials([
+                    usernamePassword(
+                        credentialsId: 'dockerhub-credentials',
+                        usernameVariable: 'DOCKER_USER',
+                        passwordVariable: 'DOCKER_PASS'
+                    )
+                ]) {
+                    sh '''
+                        set -e
+                        set +x
+
+                        trap 'docker logout >/dev/null 2>&1 || true' EXIT
+
+                        echo "Logging into Docker Hub"
+
+                        echo "$DOCKER_PASS" | docker login \
+                            -u "$DOCKER_USER" \
+                            --password-stdin
+
+                        echo "Pushing Docker Image"
+
+                        docker push ${DOCKER_IMAGE}:${BUILD_NUMBER}
+
+                        docker push ${DOCKER_IMAGE}:latest
+
+                        echo "Docker Hub Push Completed"
+                    '''
+                }
             }
         }
     }
@@ -139,4 +171,3 @@ pipeline {
         }
     }
 }
-
